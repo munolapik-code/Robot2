@@ -23,16 +23,22 @@
       padding: 30px 20px 50px;
     }
 
-    /* Верхняя панель экрана колонки */
     .header {
       text-align: center;
-      opacity: 0.7;
+      opacity: 0.8;
       font-size: 14px;
       letter-spacing: 1px;
       text-transform: uppercase;
     }
 
-    /* Центральный дисплей с диалогом */
+    .voice-status {
+      font-size: 12px;
+      color: #a1a1aa;
+      margin-top: 6px;
+      text-transform: none;
+      letter-spacing: normal;
+    }
+
     .screen {
       flex: 1;
       display: flex;
@@ -40,7 +46,7 @@
       justify-content: center;
       align-items: center;
       text-align: center;
-      max-width: 500px;
+      max-width: 540px;
       width: 100%;
       gap: 20px;
     }
@@ -59,7 +65,6 @@
       min-height: 75px;
     }
 
-    /* Нижняя зона с зелёной кнопкой */
     .controls {
       display: flex;
       flex-direction: column;
@@ -87,11 +92,6 @@
       background-color: #16a34a;
     }
 
-    .mic-btn:active {
-      transform: scale(0.95);
-    }
-
-    /* Анимация во время прослушивания */
     .mic-btn.listening {
       background-color: #4ade80;
       animation: pulse 1.4s infinite;
@@ -108,6 +108,20 @@
       color: #71717a;
     }
 
+    .test-btn {
+      background: #27272a;
+      color: #e4e4e7;
+      border: 1px solid #3f3f46;
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .test-btn:hover {
+      background: #3f3f46;
+    }
+
     svg {
       width: 34px;
       height: 34px;
@@ -117,16 +131,19 @@
 </head>
 <body>
 
-  <div class="header">Станция 5 • Робис</div>
+  <div class="header">
+    <div>Станция 5 • Робис</div>
+    <div class="voice-status" id="voiceStatus">Готов к озвучке</div>
+  </div>
 
   <div class="screen">
     <div class="user-text" id="userText">Нажми на зелёный кружок и скажи «Привет»</div>
     <div class="roby-text" id="robyText">Я готов к работе</div>
+    <button class="test-btn" id="testVoiceBtn" type="button">Проверить голос Роби</button>
   </div>
 
   <div class="controls">
-    <button class="mic-btn" id="micBtn" title="Нажми и говори">
-      <!-- Иконка микрофона -->
+    <button class="mic-btn" id="micBtn" type="button" title="Нажми и говори">
       <svg viewBox="0 0 24 24">
         <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z"/>
       </svg>
@@ -134,17 +151,132 @@
     <div class="hint" id="statusHint">Нажми, чтобы говорить</div>
   </div>
 
+  <audio id="robyAudio" preload="none"></audio>
+
   <script>
     const micBtn = document.getElementById('micBtn');
+    const testVoiceBtn = document.getElementById('testVoiceBtn');
     const userTextEl = document.getElementById('userText');
     const robyTextEl = document.getElementById('robyText');
     const statusHint = document.getElementById('statusHint');
+    const voiceStatus = document.getElementById('voiceStatus');
+    const robyAudio = document.getElementById('robyAudio');
 
-    // Проверка поддержки распознавания речи
+    let ruVoice = null;
+
+    function findRussianVoice() {
+      if (!('speechSynthesis' in window)) return null;
+      const voices = window.speechSynthesis.getVoices();
+      const found = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('ru'));
+      ruVoice = found || null;
+      if (ruVoice) {
+        voiceStatus.textContent = `Системный голос: ${ruVoice.name}`;
+      } else {
+        voiceStatus.textContent = `Режим озвучки: облачный / резервный`;
+      }
+      return ruVoice;
+    }
+
+    findRussianVoice();
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = findRussianVoice;
+    }
+
+    // Резервная озвучка через Web Speech API / аудиопоток при наличии интернета
+    function speakFallbackAudio(text) {
+      const encoded = encodeURIComponent(text);
+      robyAudio.src = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encoded}&tl=ru&client=tw-ob`;
+      robyAudio.play().catch(() => {
+        voiceStatus.textContent = "Звук заблокирован браузером или нет сети";
+      });
+    }
+
+    function speak(text) {
+      robyAudio.pause();
+      robyAudio.currentTime = 0;
+
+      if ('speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.resume();
+
+          const utterance = new SpeechSynthesisUtterance(text);
+          utterance.lang = 'ru-RU';
+          utterance.rate = 1.02;
+          utterance.pitch = 1.0;
+          utterance.volume = 1.0;
+
+          const voice = ruVoice || findRussianVoice();
+          if (voice) {
+            utterance.voice = voice;
+          }
+
+          let started = false;
+          utterance.onstart = () => {
+            started = true;
+          };
+          utterance.onerror = () => {
+            if (!started) speakFallbackAudio(text);
+          };
+
+          window.speechSynthesis.speak(utterance);
+
+          // Если системный синтез не запустился за 350 мс — используем резерв
+          setTimeout(() => {
+            if (!started && !window.speechSynthesis.speaking) {
+              speakFallbackAudio(text);
+            }
+          }, 350);
+          return;
+        } catch (e) {
+          speakFallbackAudio(text);
+          return;
+        }
+      }
+
+      speakFallbackAudio(text);
+    }
+
+    function getRobyResponse(rawText) {
+      const text = rawText.toLowerCase().trim();
+
+      if (text.includes("привет")) {
+        return "Привет!";
+      }
+      if (text.includes("как дела")) {
+        return "Норм, а у тебя?";
+      }
+      if (text.includes("хорошо") || text.includes("отлично") || text.includes("супер")) {
+        return "Очень рад!";
+      }
+      if (text.includes("плохо") || text.includes("грустно") || text.includes("так себе")) {
+        return "Эх...";
+      }
+      if (text.includes("что это за колонка") || text.includes("что за колонка")) {
+        return "Это колонка Станция 5 от фирмы Робис.";
+      }
+      if (text.includes("как тебя зовут")) {
+        return "Меня зовут Роби.";
+      }
+      if (text.includes("сколько времени") || text.includes("сколько время") || text.includes("который час")) {
+        return "Время можно увидеть на экране колонки.";
+      }
+      if (text.includes("какая температура") || text.includes("сколько градусов")) {
+        return "Температуру можно увидеть на экране колонки.";
+      }
+
+      return "Я пока не знаю, что на это ответить.";
+    }
+
+    testVoiceBtn.addEventListener('click', () => {
+      robyTextEl.textContent = "Привет! Меня зовут Роби.";
+      speak("Привет! Меня зовут Роби.");
+    });
+
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      robyTextEl.textContent = "Ваш браузер не поддерживает голосовой ввод. Откройте в Chrome.";
+      robyTextEl.textContent = "Голосовой ввод не поддерживается в этом браузере. Откройте в Chrome.";
       micBtn.disabled = true;
     } else {
       const recognition = new SpeechRecognition();
@@ -152,50 +284,10 @@
       recognition.interimResults = false;
       recognition.maxAlternatives = 1;
 
-      // Функция озвучивания ответа Роби
-      function speak(text) {
-        window.speechSynthesis.cancel(); // Сбрасываем предыдущую речь
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = 'ru-RU';
-        utterance.rate = 1.05; // Скорость речи
-        utterance.pitch = 1.0; // Тон голоса
-        window.speechSynthesis.speak(utterance);
-      }
-
-      // Логика ответов Роби
-      function getRobyResponse(rawText) {
-        const text = rawText.toLowerCase().trim();
-
-        if (text.includes("привет")) {
-          return "Привет!";
-        }
-        if (text.includes("как дела")) {
-          return "Норм, а у тебя?";
-        }
-        if (text.includes("хорошо") || text.includes("отлично") || text.includes("супер")) {
-          return "Очень рад!";
-        }
-        if (text.includes("плохо") || text.includes("грустно") || text.includes("так себе")) {
-          return "Эх...";
-        }
-        if (text.includes("что это за колонка") || text.includes("что за колонка")) {
-          return "Это колонка Станция 5 от фирмы Робис.";
-        }
-        if (text.includes("как тебя зовут")) {
-          return "Меня зовут Роби.";
-        }
-        if (text.includes("сколько времени") || text.includes("сколько время") || text.includes("который час")) {
-          return "Время можно увидеть на экране колонки.";
-        }
-        if (text.includes("какая температура") || text.includes("сколько градусов")) {
-          return "Температуру можно увидеть на экране колонки.";
-        }
-
-        return "Я пока не знаю, что на это ответить.";
-      }
-
-      // Нажатие на зелёный кружок
       micBtn.addEventListener('click', () => {
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.resume();
+        }
         try {
           recognition.start();
         } catch (e) {
@@ -217,7 +309,7 @@
         speak(reply);
       };
 
-      recognition.onerror = (event) => {
+      recognition.onerror = () => {
         statusHint.textContent = "Не расслышал, нажми ещё раз";
         micBtn.classList.remove('listening');
       };
